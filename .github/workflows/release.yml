@@ -1,9 +1,10 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the app and attach b-organised.zip to a GitHub release.
+# Publish a release on GitHub (Releases → Draft a new release, tag like v0.1.0) and this builds the app
+# and attaches b-organised.zip to it.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -19,9 +20,7 @@ jobs:
         run: VERSION="${GITHUB_REF_NAME#v}" bash build-app.sh
       - name: Zip
         run: ditto -c -k --keepParent "build/b·organised.app" b-organised.zip
-      - name: Publish
+      - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" b-organised.zip --title "b·organised $GITHUB_REF_NAME" \
-            --notes "Unzip, move b·organised to Applications, then right-click it and choose Open the first time (the app isn't notarised by Apple). Setup: see the README."
+        run: gh release upload "$GITHUB_REF_NAME" b-organised.zip --clobber
