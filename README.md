@@ -2,8 +2,8 @@
 
 <h1 align="center">b<sup>organised</sup></h1>
 
-<p align="center">A context layer for your tasks and projects, on the Mac.<br>
-A clear overview and calm focus for you; more information and access for your AI agents.</p>
+<p align="center">b·organised is one shared context for your tasks and projects.<br>
+You always have the overview and can focus on what matters now, while your AI agents always know what's going on.</p>
 
 ---
 
