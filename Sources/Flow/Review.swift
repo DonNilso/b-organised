@@ -108,25 +108,40 @@ extension Config {
 /// Everything the review shows that Flow can work out itself.
 @MainActor
 struct ReviewNumbers {
-    static var cal: Calendar { var c = Calendar(identifier: .iso8601); c.timeZone = .current; return c }
+    nonisolated static var cal: Calendar { var c = Calendar(identifier: .iso8601); c.timeZone = .current; return c }
 
     let store: TaskStore
     let log: [FocusEntry]
+    /// One calendar for all the sums of a page, so they agree on where a day starts.
+    let calendar: Calendar
     /// Focus minutes per day (start of day).
     let daily: [Date: Double]
+    /// Focus minutes per week (start of week).
+    let weekly: [Date: Double]
 
-    init(store: TaskStore) {
+    init(store: TaskStore, log: [FocusEntry] = FocusLog.all, calendar: Calendar = ReviewNumbers.cal) {
         self.store = store
-        log = FocusLog.all
-        daily = Dictionary(grouping: log) { Self.cal.startOfDay(for: $0.end) }.mapValues(Self.total)
+        self.log = log
+        self.calendar = calendar
+        var daily: [Date: Double] = [:], weekly: [Date: Double] = [:]
+        // The log is in time order, so neighbours mostly share a day and a week: ask the calendar only when one ends.
+        var day = Date.distantPast..<Date.distantPast, week = day
+        for e in log {
+            if !day.contains(e.end) { let i = calendar.dateInterval(of: .day, for: e.end)!; day = i.start..<i.end }
+            if !week.contains(e.end) { let i = calendar.dateInterval(of: .weekOfYear, for: e.end)!; week = i.start..<i.end }
+            daily[day.lowerBound, default: 0] += e.minutes
+            weekly[week.lowerBound, default: 0] += e.minutes
+        }
+        self.daily = daily
+        self.weekly = weekly
     }
 
     /// Good, okay or weak against your usual day: the median of days with any focus in the four weeks before.
     /// Good from 20% above it, weak below half of it. Nothing logged: no grade.
     func grade(_ d: Date) -> DayGrade? {
-        let s = Self.cal.startOfDay(for: d)
+        let s = calendar.startOfDay(for: d)
         guard let m = daily[s], m > 0 else { return nil }
-        let from = Self.cal.date(byAdding: .day, value: -28, to: s)!
+        let from = calendar.date(byAdding: .day, value: -28, to: s)!
         let past = daily.filter { $0.key >= from && $0.key < s && $0.value > 0 }.map(\.value).sorted()
         guard !past.isEmpty else { return .ok }
         let usual = past.count % 2 == 1 ? past[past.count / 2] : (past[past.count / 2 - 1] + past[past.count / 2]) / 2
@@ -145,25 +160,25 @@ struct ReviewNumbers {
     }
 
     func day(_ d: Date) -> Range<Date> {
-        let s = Self.cal.startOfDay(for: d)
-        return s..<Self.cal.date(byAdding: .day, value: 1, to: s)!
+        let s = calendar.startOfDay(for: d)
+        return s..<calendar.date(byAdding: .day, value: 1, to: s)!
     }
 
     func week(_ d: Date) -> Range<Date> {
-        let s = Self.cal.dateInterval(of: .weekOfYear, for: d)!.start
-        return s..<Self.cal.date(byAdding: .day, value: 7, to: s)!
+        let s = calendar.dateInterval(of: .weekOfYear, for: d)!.start
+        return s..<calendar.date(byAdding: .day, value: 7, to: s)!
     }
 
     /// Comparisons for the third figure: label and change in focus time.
     func dayComparisons(_ d: Date) -> [(String, String)] {
         let today = focus(in: day(d))
-        let yesterday = focus(in: day(Self.cal.date(byAdding: .day, value: -1, to: d)!))
+        let yesterday = focus(in: day(calendar.date(byAdding: .day, value: -1, to: d)!))
         let weekStart = week(d).lowerBound
-        let earlierThisWeek = stride(from: 0, to: Self.cal.dateComponents([.day], from: weekStart, to: day(d).lowerBound).day ?? 0, by: 1)
-            .map { focus(in: day(Self.cal.date(byAdding: .day, value: $0, to: weekStart)!)) }
-        let pastDays = Dictionary(grouping: log.filter { $0.end < day(d).lowerBound }) { Self.cal.startOfDay(for: $0.end) }
-            .values.map(Self.total)
-        let lastWeek = focus(in: day(Self.cal.date(byAdding: .day, value: -7, to: d)!))
+        let earlierThisWeek = stride(from: 0, to: calendar.dateComponents([.day], from: weekStart, to: day(d).lowerBound).day ?? 0, by: 1)
+            .map { focus(in: day(calendar.date(byAdding: .day, value: $0, to: weekStart)!)) }
+        let start = day(d).lowerBound
+        let pastDays = daily.filter { $0.key < start }.map(\.value)
+        let lastWeek = focus(in: day(calendar.date(byAdding: .day, value: -7, to: d)!))
         let weekday = d.formatted(.dateTime.weekday(.wide))
         return [("on last \(weekday)", pct(today, lastWeek)),
                 ("on yesterday", pct(today, yesterday)),
@@ -173,9 +188,9 @@ struct ReviewNumbers {
 
     func weekComparisons(_ d: Date) -> [(String, String)] {
         let this = focus(in: week(d))
-        let last = focus(in: week(Self.cal.date(byAdding: .day, value: -7, to: d)!))
-        let earlier = Dictionary(grouping: log.filter { $0.end < week(d).lowerBound }) { week($0.end).lowerBound }
-            .values.map(Self.total)
+        let last = focus(in: week(calendar.date(byAdding: .day, value: -7, to: d)!))
+        let start = week(d).lowerBound
+        let earlier = weekly.filter { $0.key < start }.map(\.value)
         return [("on last week", pct(this, last)), ("on your average", pct(this, avg(earlier))),
                 ("on your best week", pct(this, earlier.max() ?? 0))]
     }
@@ -189,7 +204,7 @@ struct ReviewNumbers {
     func perDay(_ r: Range<Date>) -> [(String, Double)] {
         let f = DateFormatter(); f.dateFormat = "EEE"
         return (0..<7).map { i -> (String, Double) in
-            let d = Self.cal.date(byAdding: .day, value: i, to: r.lowerBound)!
+            let d = calendar.date(byAdding: .day, value: i, to: r.lowerBound)!
             return (f.string(from: d), focus(in: day(d)))
         }
     }
