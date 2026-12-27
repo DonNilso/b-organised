@@ -407,7 +407,7 @@ private struct SecretField: View {
     }
 }
 
-private struct SmallButton: View {
+struct SmallButton: View {
     @Environment(\.theme) var th
     let label: String
     var primary = false
@@ -416,6 +416,7 @@ private struct SmallButton: View {
         Button(action: action) {
             Text(label).font(.system(size: 13, weight: primary ? .semibold : .regular))
                 .foregroundStyle(primary ? th.bg : th.text)
+                .fixedSize()
                 .padding(.horizontal, 12).frame(height: 32)
                 .background(primary ? th.text : .clear, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(primary ? .clear : th.line))
