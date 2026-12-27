@@ -66,6 +66,7 @@ actor RequestPace {
     private func leave(_ started: ContinuousClock.Instant) {
         let now = ContinuousClock.now
         inFlight -= 1
+        answers.removeAll { $0.at + window <= now }
         answers.append((now, now - started))
         wake(timed: false)
     }
