@@ -112,7 +112,7 @@ struct NotionFixture {
             f.open[F.id(s)] = (0..<150).map { F.page(s * 1000 + $0, in: s) }
             f.edited[F.id(s)] = (0..<150).map { F.page(s * 1000 + 500 + $0, in: s, status: "Done") }
         }
-        f.serve(latency: 0.1)
+        f.serve(latency: 0.4)
 
         _ = await client.tasks([F.source(1), F.source(2)], me: "me")
         let hits = NotionStub.hits
@@ -121,7 +121,7 @@ struct NotionFixture {
         for s in 1...2 {
             let mine = hits.filter { $0.path.contains(F.id(s)) }
             #expect(mine.map(\.recent) == [false, false, true, true])
-            #expect(zip(mine, mine.dropFirst()).allSatisfy { $1.at.timeIntervalSince($0.at) >= 0.1 })
+            #expect(zip(mine, mine.dropFirst()).allSatisfy { $1.at.timeIntervalSince($0.at) >= 0.4 })
         }
     }
 
@@ -166,21 +166,35 @@ struct NotionFixture {
         #expect(Set(r.found.map(\.id)).union(r.failed) == Set((0..<70).map(F.id)))
     }
 
-    /// A request may overlap another only while fewer than 3 started in the last second.
+    /// Once slow requests overlap, no more than 3 start in any second.
     @Test func overlapStaysWithinThreeASecond() async throws {
         try await Task.sleep(for: .seconds(1.1))
         var f = F()
         for n in 0..<12 { f.pages[F.id(n)] = (200, F.page(n, in: 1)) }
-        f.serve(latency: 0.3)
+        f.serve(latency: 0.4)
 
         _ = await client.related(Set((0..<12).map(F.id)), sources: [F.source(1)])
         let hits = NotionStub.hits
         #expect(hits.count == 12)
         #expect(hits.contains { $0.overlapping })
-        for hit in hits where hit.overlapping {
+        for hit in hits {
             let before = hits.filter { $0.at < hit.at && hit.at.timeIntervalSince($0.at) < 0.9 }
             #expect(before.count < 3)
         }
+    }
+
+    /// Fast answers already come quicker than 3 a second one after another, so they never overlap.
+    @Test func fastRequestsStayOneAfterAnother() async throws {
+        try await Task.sleep(for: .seconds(1.1))
+        var f = F()
+        for n in 0..<12 { f.pages[F.id(n)] = (200, F.page(n, in: 1)) }
+        f.serve(latency: 0.05)
+
+        let start = Date()
+        _ = await client.related(Set((0..<12).map(F.id)), sources: [F.source(1)])
+        #expect(NotionStub.hits.count == 12)
+        #expect(!NotionStub.hits.contains { $0.overlapping })
+        #expect(Date().timeIntervalSince(start) < 1)
     }
 }
 
