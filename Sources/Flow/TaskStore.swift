@@ -652,8 +652,7 @@ struct DayPlan: Codable, Equatable {
     static let cutoffHours = 5.0
 
     static func key(_ d: Date = Date()) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: d.addingTimeInterval(-cutoffHours * 3600))
+        LocalFormat.formatter("yyyy-MM-dd").string(from: d.addingTimeInterval(-cutoffHours * 3600))
     }
 
     /// When the current plan day began (today 5:00, or yesterday 5:00 before then).

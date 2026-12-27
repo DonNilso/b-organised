@@ -95,9 +95,7 @@ enum Fmt {
         if cal.isDateInToday(d) { return "Today" }
         if cal.isDateInTomorrow(d) { return "Tmrw" }
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: d)).day ?? 0
-        let f = DateFormatter()
-        f.dateFormat = (0..<7).contains(days) ? "EEE" : "d MMM"
-        return f.string(from: d)
+        return LocalFormat.formatter((0..<7).contains(days) ? "EEE" : "d MMM").string(from: d)
     }
     static func clock(_ seconds: Double) -> String {
         let s = Int(seconds)
