@@ -90,26 +90,6 @@ struct NotionClient {
         return items
     }
 
-    /// Pages my tasks point at but my filters left out (someone else's blocker or project).
-    /// Returns what loaded, ids that are gone or not shared (count as done), and ids that failed this time.
-    func related(_ ids: Set<String>, sources: [SourceMapping]) async -> (found: [TaskItem], gone: Set<String>, failed: Set<String>) {
-        var found: [TaskItem] = [], gone = Set<String>(), failed = Set<String>()
-        await withTaskGroup(of: (String, RelatedPage).self) { group in
-            for id in ids.prefix(60) {
-                group.addTask { (id, await relatedPage(id, sources: sources)) }
-            }
-            for await (id, page) in group {
-                switch page {
-                case .found(let t): found.append(t)
-                case .gone: gone.insert(id)
-                case .failed: failed.insert(id)
-                }
-            }
-        }
-        failed.formUnion(ids.dropFirst(60))
-        return (found, gone, failed)
-    }
-
     private enum RelatedPage { case found(TaskItem), gone, failed }
 
     private func relatedPage(_ id: String, sources: [SourceMapping]) async -> RelatedPage {
@@ -128,6 +108,26 @@ struct NotionClient {
         } catch {
             return .failed
         }
+    }
+
+    /// Pages my tasks point at but my filters left out (someone else's blocker or project).
+    /// Returns what loaded, ids that are gone or not shared (count as done), and ids that failed this time.
+    func related(_ ids: Set<String>, sources: [SourceMapping]) async -> (found: [TaskItem], gone: Set<String>, failed: Set<String>) {
+        var found: [TaskItem] = [], gone = Set<String>(), failed = Set<String>()
+        await withTaskGroup(of: (String, RelatedPage).self) { group in
+            for id in ids.prefix(60) {
+                group.addTask { (id, await relatedPage(id, sources: sources)) }
+            }
+            for await (id, page) in group {
+                switch page {
+                case .found(let t): found.append(t)
+                case .gone: gone.insert(id)
+                case .failed: failed.insert(id)
+                }
+            }
+        }
+        failed.formUnion(ids.dropFirst(60))
+        return (found, gone, failed)
     }
 
     private static func parse(_ page: [String: Any], _ m: SourceMapping) -> TaskItem? {
