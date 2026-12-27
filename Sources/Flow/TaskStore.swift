@@ -160,9 +160,13 @@ final class TaskStore: ObservableObject {
 
     private func load() async {
         var problems: [String] = []
-        for m in sources {
-            do { bySource[m.id] = try await client.tasks(m, me: Config.myUserID) }
-            catch { problems.append("\(m.name): \(error.localizedDescription)" + (bySource[m.id] == nil ? "" : " (showing the last copy)")) }
+        let sources = sources
+        for (m, result) in zip(sources, await client.tasks(sources, me: Config.myUserID)) {
+            switch result {
+            case .success(let tasks): bySource[m.id] = tasks
+            case .failure(let error):
+                problems.append("\(m.name): \(error.localizedDescription)" + (bySource[m.id] == nil ? "" : " (showing the last copy)"))
+            }
         }
         bySource = bySource.filter { k, _ in sources.contains { $0.id == k } }
         let mine = bySource.values.flatMap { $0 }
