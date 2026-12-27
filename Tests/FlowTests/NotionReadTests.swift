@@ -180,7 +180,7 @@ struct NotionFixture {
         #expect(hits.count == 12)
         #expect(hits.contains { $0.overlapping })
         for hit in hits {
-            let before = hits.filter { $0.at < hit.at && hit.at.timeIntervalSince($0.at) < 0.9 }
+            let before = hits.filter { $0.at < hit.at && hit.at.timeIntervalSince($0.at) < 1 }
             #expect(before.count < 3)
         }
     }

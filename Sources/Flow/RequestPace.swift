@@ -10,6 +10,9 @@ actor RequestPace {
 
     private let perSecond: Int
     private let window = Duration.seconds(1)
+    /// Starts count a little longer than a second: requests released exactly a second apart can reach
+    /// Notion a few milliseconds closer together than they left.
+    private let startWindow = Duration.milliseconds(1050)
     private var inFlight = 0
     private var starts: [(at: ContinuousClock.Instant, overlapped: Bool)] = []
     private var answers: [(at: ContinuousClock.Instant, took: Duration)] = []
@@ -42,12 +45,12 @@ actor RequestPace {
 
     private func mayStart() -> Bool {
         let now = ContinuousClock.now
-        starts.removeAll { $0.at + window <= now }
+        starts.removeAll { $0.at + startWindow <= now }
         let paced = inFlight > 0 || starts.contains { $0.overlapped }
         if !paced { return true }
         if starts.count < perSecond { return inFlight == 0 || answersAreSlow(now) }
         if timer == nil {
-            let free = starts[starts.count - perSecond].at + window
+            let free = starts[starts.count - perSecond].at + startWindow
             timer = Task {
                 try? await Task.sleep(until: free)
                 self.wake(timed: true)
