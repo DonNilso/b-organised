@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Flow
 
@@ -79,5 +80,21 @@ struct DateTests {
         #expect(LocalFormat.formatter("yyyy-MM-dd", locale: en, timeZone: tokyo).date(from: "2026-12-21")
                 == Date(timeIntervalSince1970: 1_797_778_800))
         #expect(LocalFormat.formatter("EEE", locale: en, timeZone: utc) === LocalFormat.formatter("EEE", locale: en, timeZone: utc))
+    }
+
+    @Test func parsesFromManyThreadsAtOnce() {
+        let wrong = OSAllocatedUnfairLock(initialState: 0)
+        DispatchQueue.concurrentPerform(iterations: 8) { thread in
+            for i in 0..<500 {
+                let seconds = 1_700_000_000 + (i * 7919 + thread * 104_729) % 100_000_000
+                let date = Date(timeIntervalSince1970: Double(seconds))
+                let stamp = date.formatted(.iso8601)   // "2026-12-20T10:11:00Z"
+                if DateParse.notion(stamp) != date || DateParse.notion(stamp.dropLast() + ".000Z") != date
+                    || DateParse.notion(String(stamp.prefix(10))) == nil {
+                    wrong.withLock { $0 += 1 }
+                }
+            }
+        }
+        #expect(wrong.withLock { $0 } == 0)
     }
 }

@@ -186,19 +186,18 @@ struct NotionClient {
 }
 
 enum DateParse {
-    private static let withFraction: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
+    /// Behind a lock: unlike `DateFormatter`, `ISO8601DateFormatter` isn't documented as safe to
+    /// share between threads, and pages are parsed off the main thread.
+    private static let iso: OSAllocatedUnfairLock<(withFraction: ISO8601DateFormatter, withoutFraction: ISO8601DateFormatter)> = {
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return OSAllocatedUnfairLock(uncheckedState: (withFraction, ISO8601DateFormatter()))
     }()
-    private static let withoutFraction = ISO8601DateFormatter()
 
     static func notion(_ s: String) -> Date? {
         // A date without a time is ten characters, which neither date-time format can match.
-        if s.utf8.count != 10 {
-            if let d = withFraction.date(from: s) { return d }
-            if let d = withoutFraction.date(from: s) { return d }
-        }
+        if s.utf8.count != 10,
+           let d = iso.withLockUnchecked({ $0.withFraction.date(from: s) ?? $0.withoutFraction.date(from: s) }) { return d }
         return LocalFormat.formatter("yyyy-MM-dd", timeZone: .current).date(from: s)
     }
 }
