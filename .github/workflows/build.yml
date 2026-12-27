@@ -15,5 +15,7 @@ jobs:
         run: swift build -c release
       - name: Test
         run: swift test
+      - name: Test the optimized build
+        run: swift test -c release -Xswiftc -enable-testing
       - name: Bundle the app
         run: bash build-app.sh

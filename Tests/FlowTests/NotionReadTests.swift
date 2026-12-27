@@ -99,6 +99,7 @@ struct NotionFixture {
         f.serve(latency: 0.01)
 
         let results = await client.tasks([F.source(1), F.source(2)], me: "me")
+        try #require(results.count == 2)
         #expect(try results[0].get().map(\.id) == (100..<350).map(F.id) + [F.id(900)])
         #expect(try results[1].get().map(\.id) == [F.id(500), F.id(950)])
         #expect(try results[1].get().allSatisfy { $0.source == "source2" })
@@ -133,6 +134,7 @@ struct NotionFixture {
         f.serve(latency: 0.01)
 
         let results = await client.tasks([F.source(1), F.source(2), F.source(3)], me: "me")
+        try #require(results.count == 3)
         #expect(try results[0].get().map(\.id) == [F.id(100)])
         for failed in results[1...] {
             #expect { try failed.get() } throws: { $0.localizedDescription == "Notion 500: boom" }

@@ -49,7 +49,11 @@ struct NotionClient {
         await withTaskGroup(of: (Int, Result<[TaskItem], Error>).self) { group in
             for (i, m) in sources.enumerated() {
                 group.addTask {
-                    do { return (i, .success(try await tasks(m, me: me))) } catch { return (i, .failure(error)) }
+                    // One return on purpose: with a return in both `do` and `catch`, Swift 6.3.3 -O
+                    // hands back index 0 for every source and all but one result is lost.
+                    let result: Result<[TaskItem], Error>
+                    do { result = .success(try await tasks(m, me: me)) } catch { result = .failure(error) }
+                    return (i, result)
                 }
             }
             var results = [Result<[TaskItem], Error>?](repeating: nil, count: sources.count)
