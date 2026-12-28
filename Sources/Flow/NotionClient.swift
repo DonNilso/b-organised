@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Minimal Notion REST client.
 struct NotionClient {
@@ -91,7 +92,7 @@ struct NotionClient {
         return (found, gone, failed)
     }
 
-    private static func parse(_ page: [String: Any], _ m: SourceMapping) -> TaskItem? {
+    static func parse(_ page: [String: Any], _ m: SourceMapping) -> TaskItem? {
         guard let id = page["id"] as? String, let props = page["properties"] as? [String: Any] else { return nil }
         func prop(_ k: String) -> [String: Any]? { props[k] as? [String: Any] }
         func text(_ k: String, _ kind: String) -> String? {
@@ -185,14 +186,55 @@ struct NotionClient {
 }
 
 enum DateParse {
+    /// Behind a lock: unlike `DateFormatter`, `ISO8601DateFormatter` isn't documented as safe to
+    /// share between threads, and pages are parsed off the main thread.
+    private static let iso: OSAllocatedUnfairLock<(withFraction: ISO8601DateFormatter, withoutFraction: ISO8601DateFormatter)> = {
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return OSAllocatedUnfairLock(uncheckedState: (withFraction, ISO8601DateFormatter()))
+    }()
+
     static func notion(_ s: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        if let d = f.date(from: s) { return d }
-        let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"; day.timeZone = .current
-        return day.date(from: s)
+        // A date without a time is ten characters, which neither date-time format can match.
+        if s.utf8.count != 10,
+           let d = iso.withLockUnchecked({ $0.withFraction.date(from: s) ?? $0.withoutFraction.date(from: s) }) { return d }
+        return LocalFormat.formatter("yyyy-MM-dd", timeZone: .current).date(from: s)
+    }
+}
+
+/// Formatters in the user's locale, built once per format and time zone: building one costs more
+/// than using it, and dates are parsed per Notion page and formatted per task row.
+enum LocalFormat {
+    private struct Key: Hashable {
+        var format: String
+        var timeZone: TimeZone
+    }
+    private struct Cache {
+        var locale: Locale
+        var formatters: [Key: DateFormatter] = [:]
+    }
+    private static let cache = OSAllocatedUnfairLock(initialState: Cache(locale: .current))
+    private static let localeChange: Void = {
+        _ = NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in
+            cache.withLock { $0.formatters = [:] }
+        }
+    }()
+
+    /// The formatter a fresh `DateFormatter` with this `dateFormat` would be right now; a change of
+    /// locale or time zone gives a new one. Shared, so never change what it returns.
+    static func formatter(_ format: String, locale: Locale = .current, timeZone: TimeZone = NSTimeZone.default) -> DateFormatter {
+        _ = localeChange
+        return cache.withLock { c in
+            if c.locale != locale { c = Cache(locale: locale) }
+            let key = Key(format: format, timeZone: timeZone)
+            if let f = c.formatters[key] { return f }
+            let f = DateFormatter()
+            f.locale = locale
+            f.timeZone = timeZone
+            f.dateFormat = format
+            c.formatters[key] = f
+            return f
+        }
     }
 }
 
