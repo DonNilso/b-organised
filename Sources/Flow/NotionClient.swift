@@ -32,12 +32,35 @@ struct NotionClient {
         return json
     }
 
+    /// A read that may run next to other reads: `RequestPace` keeps them inside Notion's rate limit.
+    private func read(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
+        try await RequestPace.notion.run { try await call(method, path, body) }
+    }
+
     /// Plain request for callers outside this file (the Reviews database).
     func raw(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
         try await call(method, path, body)
     }
 
     // MARK: Read
+
+    /// Every source's tasks, read side by side: one result per source, in the order given.
+    func tasks(_ sources: [SourceMapping], me: String) async -> [Result<[TaskItem], Error>] {
+        await withTaskGroup(of: (Int, Result<[TaskItem], Error>).self) { group in
+            for (i, m) in sources.enumerated() {
+                group.addTask {
+                    // One return on purpose: with a return in both `do` and `catch`, Swift 6.3.3 -O
+                    // hands back index 0 for every source and all but one result is lost.
+                    let result: Result<[TaskItem], Error>
+                    do { result = .success(try await tasks(m, me: me)) } catch { result = .failure(error) }
+                    return (i, result)
+                }
+            }
+            var results = [Result<[TaskItem], Error>?](repeating: nil, count: sources.count)
+            for await (i, r) in group { results[i] = r }
+            return results.compactMap { $0 }
+        }
+    }
 
     /// Open tasks of one source, plus tasks finished in the last month (for project progress).
     func tasks(_ m: SourceMapping, me: String) async throws -> [TaskItem] {
@@ -46,6 +69,7 @@ struct NotionClient {
         let notDone = ([m.statusWrite[.done]].compactMap { $0 } + m.archivedValues).uniqued()
             .map { ["property": m.status, m.statusType: ["does_not_equal": $0]] as [String: Any] }
         let recent: [String: Any] = ["timestamp": "last_edited_time", "last_edited_time": ["past_month": [String: Any]()]]
+        // Open first, then recent: a task finished in between is still in one of the two lists.
         let open = try await query(m, filters: mine + notDone)
         let openIDs = Set(open.map(\.id))
         let lately = try await query(m, filters: mine + [recent]).filter { $0.isDone && !openIDs.contains($0.id) }
@@ -59,32 +83,47 @@ struct NotionClient {
             var body: [String: Any] = ["page_size": 100]
             if !filters.isEmpty { body["filter"] = ["and": filters] }
             if let cursor { body["start_cursor"] = cursor }
-            let json = try await call("POST", "data_sources/\(m.dataSourceID)/query", body)
+            let json = try await read("POST", "data_sources/\(m.dataSourceID)/query", body)
             items += (json["results"] as? [[String: Any]] ?? []).compactMap { Self.parse($0, m) }
             cursor = (json["has_more"] as? Bool == true) ? json["next_cursor"] as? String : nil
         } while cursor != nil
         return items
     }
 
+    private enum RelatedPage { case found(TaskItem), gone, failed }
+
+    private func relatedPage(_ id: String, sources: [SourceMapping]) async -> RelatedPage {
+        do {
+            let page = try await read("GET", "pages/\(id)")
+            let parent = page["parent"] as? [String: Any]
+            let ds = ((parent?["data_source_id"] ?? parent?["database_id"]) as? String)?.notionID
+            if page["in_trash"] as? Bool == true || page["archived"] as? Bool == true { return .gone }
+            guard let m = sources.first(where: { $0.dataSourceID.notionID == ds }), var t = Self.parse(page, m) else {
+                return .gone
+            }
+            t.external = true
+            return .found(t)
+        } catch Failure.http(let code, _) where code == 404 || code == 403 {
+            return .gone
+        } catch {
+            return .failed
+        }
+    }
+
     /// Pages my tasks point at but my filters left out (someone else's blocker or project).
     /// Returns what loaded, ids that are gone or not shared (count as done), and ids that failed this time.
     func related(_ ids: Set<String>, sources: [SourceMapping]) async -> (found: [TaskItem], gone: Set<String>, failed: Set<String>) {
         var found: [TaskItem] = [], gone = Set<String>(), failed = Set<String>()
-        for id in ids.prefix(60) {
-            do {
-                let page = try await call("GET", "pages/\(id)")
-                let parent = page["parent"] as? [String: Any]
-                let ds = ((parent?["data_source_id"] ?? parent?["database_id"]) as? String)?.notionID
-                if page["in_trash"] as? Bool == true || page["archived"] as? Bool == true { gone.insert(id); continue }
-                guard let m = sources.first(where: { $0.dataSourceID.notionID == ds }), var t = Self.parse(page, m) else {
-                    gone.insert(id); continue
+        await withTaskGroup(of: (String, RelatedPage).self) { group in
+            for id in ids.prefix(60) {
+                group.addTask { (id, await relatedPage(id, sources: sources)) }
+            }
+            for await (id, page) in group {
+                switch page {
+                case .found(let t): found.append(t)
+                case .gone: gone.insert(id)
+                case .failed: failed.insert(id)
                 }
-                t.external = true
-                found.append(t)
-            } catch Failure.http(let code, _) where code == 404 || code == 403 {
-                gone.insert(id)
-            } catch {
-                failed.insert(id)
             }
         }
         failed.formUnion(ids.dropFirst(60))
