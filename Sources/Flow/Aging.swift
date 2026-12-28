@@ -16,7 +16,29 @@ extension Config {
 
 enum Aging {
     static func days(since d: Date, now: Date = Date(), cal: Calendar = .current) -> Int {
-        max(0, cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0)
+        var count = DayCount(now: now, cal: cal)
+        return count.days(since: d)
+    }
+
+    /// `days(since:)` for many dates against one `now`: today is worked out once, and each calendar day
+    /// is counted once however many dates fall on it.
+    struct DayCount {
+        private let cal: Calendar
+        private let today: Date
+        private var counted: [Date: Int] = [:]
+
+        init(now: Date = Date(), cal: Calendar = .current) {
+            self.cal = cal
+            today = cal.startOfDay(for: now)
+        }
+
+        mutating func days(since d: Date) -> Int {
+            let day = cal.startOfDay(for: d)
+            if let n = counted[day] { return n }
+            let n = max(0, cal.dateComponents([.day], from: day, to: today).day ?? 0)
+            counted[day] = n
+            return n
+        }
     }
 
     /// "1 day", "6 days", then whole weeks from 2 weeks: "3 weeks".
@@ -35,6 +57,24 @@ enum Aging {
 
     static let snoozeKey = "snoozedUntil"
     private static var defaults: UserDefaults { Config.defaults }
+
+    /// The focus log and the progress times, read once and keyed by task, so a pass over every task
+    /// looks each one up instead of reading both again per task.
+    struct ProgressIndex {
+        private let focus: [String: Date]
+        private let touched: [String: Double]
+
+        init(log: [FocusEntry] = FocusLog.all, touched: [String: Double] = Aging.progress) {
+            focus = Dictionary(log.map { ($0.taskID, $0.end) }, uniquingKeysWith: { _, later in later })
+            self.touched = touched
+        }
+
+        /// Newest of: created, the last focus session logged for the task, last note or status change made in Flow.
+        func last(_ t: TaskItem) -> Date? {
+            let touched = touched[t.id].map { Date(timeIntervalSince1970: $0) }
+            return [t.created, focus[t.id], touched].compactMap { $0 }.max()
+        }
+    }
 }
 
 extension TaskStore {
@@ -46,25 +86,20 @@ extension TaskStore {
 
     func waitTooLong(_ t: TaskItem) -> Bool { (waitDays(t) ?? 0) >= Config.waitLimitDays }
 
-    /// Newest of: created, last focus session, last note or status change made in Flow.
-    func lastProgress(_ t: TaskItem) -> Date? {
-        let focus = FocusLog.all.last { $0.taskID == t.id }?.end
-        let touched = Aging.progress[t.id].map { Date(timeIntervalSince1970: $0) }
-        return [t.created, focus, touched].compactMap { $0 }.max()
-    }
-
     /// Days since the last progress, for my own open tasks (not waits, not the agent's, not projects).
-    func openDays(_ t: TaskItem) -> Int? {
+    func openDays(_ t: TaskItem, in progress: Aging.ProgressIndex, count: inout Aging.DayCount) -> Int? {
         guard !t.isDone, !t.external, t.ai == nil, t.status != .waiting, t.followUpFor == nil,
-              !graph.isProject(t), let last = lastProgress(t) else { return nil }
-        return Aging.days(since: last)
+              !graph.isProject(t), let last = progress.last(t) else { return nil }
+        return count.days(since: last)
     }
 
     /// Open too long, oldest first. Snoozed ones stay out for a week unless `includeSnoozed`.
     func openTooLong(includeSnoozed: Bool = false) -> [(task: TaskItem, days: Int)] {
         let now = Date()
+        let progress = Aging.ProgressIndex()
+        var count = Aging.DayCount(now: now)
         return tasks.compactMap { t -> (task: TaskItem, days: Int)? in
-            guard let d = openDays(t), d >= Config.staleDays else { return nil }
+            guard let d = openDays(t, in: progress, count: &count), d >= Config.staleDays else { return nil }
             if !includeSnoozed, let until = snoozed[t.id], until > now { return nil }
             return (t, d)
         }
